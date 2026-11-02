@@ -5,7 +5,7 @@
 use bevy_ecs::prelude::*;
 use glam::IVec3;
 use crate::diagnostics::{
-    FrameTimings, SUB_DRAIN, SUB_SCAN, SUB_SEAM, SUB_STREAM, SUB_UNLOAD,
+    FrameTimings, SUB_DRAIN, SUB_INTEREST, SUB_SCAN, SUB_SEAM, SUB_STREAM, SUB_UNLOAD,
 };
 use crate::ecs::resources::VoxelWorld;
 use crate::jobs::JobSystem;
@@ -18,7 +18,12 @@ use crate::world::streaming::{ChunkStreamingManager, ObserverId, Observers, Resi
 /// Send the local camera's area of interest to residency when it changes, as
 /// observer 0, the local player (design §12, "Residency"). The camera module
 /// computes the area into this frame's camera description.
-pub fn local_interest_system(frame: Res<FrameState>, mut observers: ResMut<Observers>) {
+pub fn local_interest_system(
+    frame: Res<FrameState>,
+    mut observers: ResMut<Observers>,
+    mut timings: ResMut<FrameTimings>,
+) {
+    let _timer = timings.sub_timer(SUB_INTEREST);
     let area = frame.camera.area_of_interest;
     if observers.get(ObserverId::LOCAL) != Some(&area) {
         observers.set(ObserverId::LOCAL, area);

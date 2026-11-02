@@ -33,6 +33,11 @@ pub struct BenchResult {
     /// Mean milliseconds per frame in each stage, in schedule order. The
     /// render stage includes the present block.
     pub stage_mean_ms: Vec<(String, f32)>,
+    /// Mean milliseconds per frame in each sub-span, the named spans inside the
+    /// stages (`diagnostics::SUB_NAMES`). They need not add up to a stage:
+    /// `drain`, `scan` and `unload` split `stream`, and a system with no span
+    /// counts in its stage alone.
+    pub sub_mean_ms: Vec<(String, f32)>,
     /// CPU seconds the whole process used per wall second, every thread
     /// included; `None` where the platform's figure isn't read.
     pub process_cpu_per_second: Option<f64>,

@@ -5,7 +5,7 @@
 use bevy_ecs::prelude::*;
 use glam::IVec3;
 use super::meshing::rebuild_water_with_neighbors;
-use crate::diagnostics::{FrameTimings, SUB_FLUID};
+use crate::diagnostics::{FrameTimings, SUB_FEED, SUB_FLUID};
 use crate::ecs::resources::VoxelWorld;
 use crate::meshing::coordinator::MeshingCoordinator;
 use crate::meshing::foliage::build_scatter;
@@ -35,6 +35,7 @@ pub fn chunk_change_system(
     mut uploads: ResMut<ChunkUploads>,
     mut timings: ResMut<FrameTimings>,
 ) {
+    let feed = timings.sub_timer(SUB_FEED);
     let changes: Vec<ChunkChange> = world.0.drain_changes().collect();
     let mut water: Vec<IVec3> = Vec::new();
     for change in changes {
@@ -66,6 +67,7 @@ pub fn chunk_change_system(
             });
         }
     }
+    drop(feed);
     let _timer = timings.sub_timer(SUB_FLUID);
     rebuild_water_with_neighbors(&mut uploads, &world.0, water);
 }

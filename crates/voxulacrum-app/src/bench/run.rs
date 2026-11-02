@@ -12,7 +12,7 @@ use super::results::{BenchResult, Fill, JobWindow};
 use super::scenario::{Scenario, Step};
 use super::stats::Summary;
 use super::{process_cpu_seconds, BenchSetup};
-use crate::diagnostics::{FrameTimings, STAGE_COUNT, STAGE_NAMES};
+use crate::diagnostics::{FrameTimings, STAGE_COUNT, STAGE_NAMES, SUB_COUNT, SUB_NAMES};
 use crate::ecs::schedule::FrameStage;
 use crate::input::{GameAction, InputState, PointerState};
 use crate::jobs::{JobKind, JobKindStats, JobSystem};
@@ -111,6 +111,7 @@ struct Recording {
     fills: Vec<Fill>,
     frame_cpu: Vec<f32>,
     stage_sum: [f64; STAGE_COUNT],
+    sub_sum: [f64; SUB_COUNT],
     frontier_frames: usize,
     /// Input actions the scenario pressed inside the window.
     presses: u32,
@@ -135,6 +136,7 @@ impl Recording {
             // Two minutes at 60 fps, so the longest scenario never reallocates.
             frame_cpu: Vec::with_capacity(8192),
             stage_sum: [0.0; STAGE_COUNT],
+            sub_sum: [0.0; SUB_COUNT],
             frontier_frames: 0,
             presses: 0,
             actor_commands: actor_commands(&ui.mutation_log),
@@ -149,6 +151,14 @@ impl Recording {
         }
         if frontier {
             self.frontier_frames += 1;
+        }
+    }
+
+    /// Add one recorded frame's sub-span split. Called beside [`Self::record`],
+    /// once per recorded frame.
+    fn note_subs(&mut self, sub: &[f32; SUB_COUNT]) {
+        for (sum, &ms) in self.sub_sum.iter_mut().zip(sub) {
+            *sum += f64::from(ms);
         }
     }
 
@@ -195,6 +205,11 @@ impl Recording {
             stage_mean_ms: STAGE_NAMES
                 .iter()
                 .zip(self.stage_sum)
+                .map(|(name, sum)| (name.to_string(), (sum / frames.max(1) as f64) as f32))
+                .collect(),
+            sub_mean_ms: SUB_NAMES
+                .iter()
+                .zip(self.sub_sum)
                 .map(|(name, sum)| (name.to_string(), (sum / frames.max(1) as f64) as f32))
                 .collect(),
             process_cpu_per_second,
@@ -434,6 +449,7 @@ pub fn bench_record_system(
     // The same test `frame_timings_frame_end` uses for the frontier sample.
     let s = streaming.stats();
     recording.record(cpu_ms, &stages, s.missing > 0 || s.in_flight > 0);
+    recording.note_subs(&timings.last_frame_sub());
     recording.note_fill(s.fill_ms, s.fill_chunks);
     if let Some(player) = players.iter().next() {
         recording.note_player(player.curr.position);
@@ -474,6 +490,7 @@ mod tests {
             fills: Vec::new(),
             frame_cpu: Vec::new(),
             stage_sum: [0.0; STAGE_COUNT],
+            sub_sum: [0.0; SUB_COUNT],
             frontier_frames: 0,
             presses: 0,
             actor_commands: 0,
@@ -540,6 +557,18 @@ mod tests {
             recording.fills,
             vec![Fill { ms: 286.0, chunks: 116 }, Fill { ms: 310.5, chunks: 120 }],
         );
+    }
+
+    #[test]
+    fn a_recording_sums_each_sub_span_across_its_frames() {
+        let mut recording = empty_recording();
+        let mut sub = [0.0; SUB_COUNT];
+        sub[crate::diagnostics::SUB_FEED] = 0.5;
+        recording.note_subs(&sub);
+        sub[crate::diagnostics::SUB_FEED] = 1.5;
+        recording.note_subs(&sub);
+        assert_eq!(recording.sub_sum[crate::diagnostics::SUB_FEED], 2.0);
+        assert_eq!(recording.sub_sum[crate::diagnostics::SUB_UPLOAD], 0.0);
     }
 
     #[test]
