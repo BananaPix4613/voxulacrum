@@ -3,7 +3,7 @@
 
 use bevy_ecs::prelude::*;
 use glam::IVec3;
-use crate::diagnostics::{FrameTimings, SUB_UPLOAD};
+use crate::diagnostics::{FrameTimings, SUB_BUILDS, SUB_UPLOAD};
 use crate::ecs::resources::VoxelWorld;
 use crate::foliage::FoliageRegistryRes;
 use crate::jobs::JobSystem;
@@ -58,7 +58,6 @@ pub fn meshing_tick_system(
     mut uploads: ResMut<ChunkUploads>,
     mut timings: ResMut<FrameTimings>,
 ) {
-    let _timer = timings.sub_timer(SUB_UPLOAD);
     // Phase 1: tick meshing, queuing finished meshes - collects meshed positions.
     let cam = sim.camera.smooth_target;
     let camera_chunk = IVec3::new(
@@ -68,14 +67,18 @@ pub fn meshing_tick_system(
     );
     // Read before `ui` is mutably borrowed by the call below.
     let max_snapshots = ui.params.meshing.max_mesh_per_frame as usize;
-    let meshed = meshing.tick(
-        &world.0,
-        &mut uploads,
-        &mut jobs,
-        &mut ui,
-        camera_chunk,
-        max_snapshots,
-    );
+    let meshed = {
+        let _timer = timings.sub_timer(SUB_UPLOAD);
+        meshing.tick(
+            &world.0,
+            &mut uploads,
+            &mut jobs,
+            &mut ui,
+            camera_chunk,
+            max_snapshots,
+        )
+    };
+    let _timer = timings.sub_timer(SUB_BUILDS);
 
     // Phase 2: for each newly meshed chunk, build its foliage and water on the
     // CPU and queue them beside its terrain, so they reach the GPU on the same

@@ -18,8 +18,8 @@ wiped on upgrade until milestone M4, the format freeze.
 
 ## [Unreleased] — Runtime spine
 
-Milestone M3, in progress: R1, T4, B8, T7, R7, F8, F9, R3a, R2, R4, F15, R6
-and R3b are merged. The runtime spine and the engine object model are designed in
+Milestone M3, in progress: R1, T4, B8, T7, R7, F8, F9, R3a, R2, R4, F15, R6,
+R3b, F20 and T12 are merged. The runtime spine and the engine object model are designed in
 `engine-design.md`, the CPU baseline M3's exit gate compares against is
 recorded, CI compares Tier-1 results across Windows, Linux and macOS,
 generation no longer calls the platform's math library, the API docs build
@@ -75,6 +75,15 @@ crate of its own that CI builds with no windowing or GPU dependency.
 - **An underground benchmark scenario** (R4, #20), `bench/s5-underground.ron`:
   Play from the launch view, a walk into the nearest cave the visibility flood
   marks enclosed, then 60 s at rest with the cutaway engaged.
+- **Sub-span means in benchmark results** (T12, #124) — results now carry
+  `sub_mean_ms`, each sub-span's mean over the measured window, beside the stage
+  means. Three new sub-spans time the `mesh` stage's systems: `interest` (the
+  local observer's area), `feed` (draining the change feed) and `builds`
+  (foliage and water built for each newly meshed chunk); `upload` now covers
+  only the mesher's own tick. They also appear in the Performance panel's
+  frontier span table. `perf-baseline.md` records T12's readings: S4's rise
+  since the baseline traced to water that never settled (fixed by F20), and S2,
+  S3 and S4 at or under the baseline after F20.
 
 ### Changed
 

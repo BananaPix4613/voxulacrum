@@ -41,16 +41,17 @@ pub const FRONTIER_BUDGET_MS: f32 = 33.0;
 
 /// Residency and seam finalization, which run inside the tick and so inside the
 /// `sim` stage, summed over the frame's ticks; two at `FrameStage::Meshing`
-/// granularity; three splitting `SUB_STREAM`; and three naming the `sim`
-/// systems whose recorded triggers fired when the reference world's ocean and
-/// caves landed. Autosave, the fourth of those, runs inside the tick, where the
-/// tick inspector times it.
-pub const SUB_COUNT: usize = 10;
+/// granularity; three splitting `SUB_STREAM`; three naming the `sim` systems
+/// whose recorded triggers fired when the reference world's ocean and caves
+/// landed; and three more of the `mesh` stage's systems, so its spans cover the
+/// stage. Autosave, the fourth of the `sim` systems, runs inside the tick,
+/// where the tick inspector times it.
+pub const SUB_COUNT: usize = 13;
 
 /// Display labels, in index order.
 pub const SUB_NAMES: [&str; SUB_COUNT] = [
     "stream", "seam", "upload", "pump", "drain", "scan", "unload",
-    "fluid", "climate", "params",
+    "fluid", "climate", "params", "interest", "feed", "builds",
 ];
 
 /// `residency_system`, inside the tick - result drain and insertion, the
@@ -59,7 +60,10 @@ pub const SUB_STREAM: usize = 0;
 /// `seam_smoothing_system`, inside the tick - resident-set scan plus
 /// cross-chunk seam finalization.
 pub const SUB_SEAM: usize = 1;
-/// `meshing_tick_system` - 34³ snapshot extraction and GPU buffer upload.
+/// `MeshingCoordinator::tick`, inside `meshing_tick_system` - the edit
+/// debounce, 34³ snapshot extraction, job submission, and finished meshes
+/// queued for the render world. The foliage and water built beside each new
+/// mesh are `SUB_BUILDS`.
 pub const SUB_UPLOAD: usize = 2;
 /// `job_pump_system` - dispatch plus the inspector snapshot. Expected
 /// negligible; measured anyway so the mesh stage's split can be checked rather
@@ -79,14 +83,25 @@ pub const SUB_UNLOAD: usize = 6;
 
 // `FrameStage::Simulation` candidates. Each is an item carried out of 0.3.0
 // with a stated trigger; the reference world met the conditions.
-/// `fluid_pour_system` and `water_rebuild_system` - the editor's pour, and the
-/// water meshes rebuilt from the change feed. The fluid step itself runs inside
-/// the tick.
+/// `fluid_pour_system`, and the water surfaces `chunk_change_system` rebuilds
+/// from the change feed - the editor's pour, and the water a fluid change
+/// reshapes. The fluid step itself runs inside the tick.
 pub const SUB_FLUID: usize = 7;
 /// `climate_tick_system` - cleared at ≤2.2 ms in Phase 10, before an ocean existed.
 pub const SUB_CLIMATE: usize = 8;
 /// `param_change_detection_system` - deep-clones `EngineParams` every frame.
 pub const SUB_PARAMS: usize = 9;
+
+// The rest of `FrameStage::Meshing`, beside `SUB_PUMP`, `SUB_UPLOAD` and the
+// change feed's share of `SUB_FLUID`.
+/// `local_interest_system` - the camera's area of interest sent to residency.
+pub const SUB_INTEREST: usize = 10;
+/// `chunk_change_system`, less its water rebuild - draining the change feed,
+/// invalidating meshes and rebuilding scatter.
+pub const SUB_FEED: usize = 11;
+/// `meshing_tick_system`, after the mesher - detail paint, scatter, capsules,
+/// lobes and water built for each chunk whose new mesh landed.
+pub const SUB_BUILDS: usize = 12;
 
 /// Per-`FrameStage` timing, accumulated per frame and published each second.
 #[derive(Resource)]
@@ -373,6 +388,13 @@ impl FrameTimings {
         (self.last_cpu, self.stage)
     }
 
+    /// The sub-span split of the frame [`Self::frame_end`] last closed, in
+    /// milliseconds, held until the next [`Self::frame_begin`] like
+    /// [`Self::last_frame`].
+    pub fn last_frame_sub(&self) -> [f32; SUB_COUNT] {
+        self.sub
+    }
+
     /// Mean milliseconds for one sub-span across frontier frames; 0 with no
     /// sample. Together with `frontier_sub_max` this separates "which span
     /// reaches the highest peak" from "which span holds the most time" - two
@@ -560,6 +582,16 @@ mod tests {
         assert_eq!(t.sub[SUB_SEAM], 0.0, "each frame's split must start empty");
     }
 
+    #[test]
+    fn the_last_frames_sub_spans_hold_until_the_next_frame_begins() {
+        let mut t = FrameTimings::new();
+        t.frame_begin();
+        t.add_sub(SUB_BUILDS, 3.0);
+        t.frame_end(false);
+        assert_eq!(t.last_frame_sub()[SUB_BUILDS], 3.0);
+        t.frame_begin();
+        assert_eq!(t.last_frame_sub()[SUB_BUILDS], 0.0);
+    }
 
     #[test]
     fn per_span_maxima_are_independent_of_the_worst_frame() {
