@@ -867,6 +867,51 @@ does not touch (`extract`) and work on the worker threads (`generate`), so they
 point at the machine; the medians absorb them. Two earlier sets were discarded
 under hazard 6 below.
 
+### Attributing the rise since the baseline (T12)
+
+T12 (#124) was opened for S3's mean, 7.2% over the baseline after R4 and 8.3%
+after R6. Its first reading, R5a's "before" on `22d07b4` (`master` with R3b
+merged, R6 included) plus R5a's edit-latency probe, found S4 further out: frame
+CPU mean 3.85 ms against 2.70 (1.42×) and p95 11.78 ms against 6.45, over R5's
+5% gate on means.
+
+Discrete GPU, on mains power, each run started from the built binary.
+
+**S4 by commit, median of three runs:**
+
+| | Baseline, five runs | `ac6043b`: R2, before R4 | `35bef22`: R4, before R6 | `22d07b4`: R6 and R3b |
+|---|---|---|---|---|
+| Frame CPU mean | 2.70 ms | 2.77 ms (1.9%) | 3.29 ms (13.1%) | **3.85 ms** (2.9%) |
+| Frame CPU p95 | 6.45 ms | 6.07 ms | 6.81 ms | **11.78 ms** |
+| `sim` stage | | 1.57 ms | 1.70 ms | 1.71 ms |
+| `mesh` stage | | 0.21 ms | 0.45 ms | **1.09 ms** |
+| `uniform`, then `extract` | | 0.03 ms | 0.18 ms | 0.15 ms |
+| `resident_chunks` | | 420 | 420 | **430** |
+| `chunks_meshed` | | 151–152 | 156 | 166 |
+
+R4 added about 0.5 ms, across `mesh`, `extract` and `sim`. R6 added about
+0.56 ms, all of it in `mesh`, doubled p95, and kept 10 more chunks resident.
+`35bef22`'s run 2 (3.50 ms) is high on `generate` too, so it is the machine; the
+median absorbs it. `uniform` became `extract` in R4 and does different work, so
+that row compares only loosely across R4.
+
+**S3 at `ac6043b`, five runs:** frame CPU mean 5.46 ms (12.3%), p95 14.98 ms,
+against the baseline's 5.16 and 14.92. Per run: 6.02, 5.87, 5.44, 5.46, 5.35.
+The first two are high on `generate` too (88.9 and 86.6 ms against 82.8–83.0),
+which is hazard 6. Even the last three put most of S3's rise before R4, not in
+R4's render world or R6's residency.
+
+**Sub-spans.** To split the `mesh` stage, T12 times each of its systems:
+`interest` (the local observer's area), `feed` (draining the change feed) and
+`builds` (foliage and water built for each newly meshed chunk) are new, and
+`upload` now covers only the mesher's own tick. Results carry each sub-span's
+mean over the window as `sub_mean_ms`. On `aa6b64c` (`22d07b4` with the timers),
+S4's `mesh` stage of 1.089 ms is 0.927 `fluid`, 0.106 `builds`, 0.045 `upload`
+and 0.003 `pump`; the rest read zero. `fluid` here is the water surfaces
+`chunk_change_system` rebuilds from the change feed, each changed chunk with its
+four horizontal neighbors. So R6's share was water, and the next section traces
+it to water that never settled and records F20's fix.
+
 ### S4 after F20's spread depth
 
 T12 (#124) traced S4's rise since the baseline to the water S4 pours before its
@@ -918,7 +963,56 @@ R4 (`35bef22`), with the pour; this reading cannot say whether that was water to
 
 The battery-powered set without the pour (frame CPU mean 5.20 ms; `input`,
 `extract`, `climate` and `generate` all 1.5–2.4× higher) was discarded under
-hazard 6.
+hazard 7.
+
+### S2, S3 and S4 after F20, median of five runs
+
+`e0f64ea` on `perf/attribute-frame-cpu`: `master` with F20, plus T12's timers.
+Five runs each, S2, S3 and S4 in one unattended command, 30 s apart.
+
+| | Baseline | After F20 | Ratio | Gate |
+|---|---|---|---|---|
+| S2 frame CPU mean | 3.01 ms | **3.01 ms** (21.9%) | 1.00× | ≤ 1.05×, passes |
+| S2 frame CPU p95 | 3.98 ms | 3.98 ms (56.8%) | 1.00× | |
+| S2 frame CPU max | 106.64 ms | 105.31 ms | 0.99× | |
+| S3 frame CPU mean | 5.16 ms | **5.24 ms** (30.0%) | 1.015× | |
+| S3 frame CPU p95 | 14.92 ms | **14.94 ms** (20.2%) | 1.001× | ≤ 1.10×, passes |
+| S3 frame CPU max | 141.95 ms | 151.01 ms | 1.064× | |
+| S3 `generate` mean | 84.69 ms | 79.80 ms | 0.94× | |
+| S3 fill mean | 640.16 ms | 667.63 ms | 1.043× | |
+| S4 frame CPU mean | 2.70 ms | **2.53 ms** (12.0%) | 0.936× | ≤ 1.05×, passes |
+| S4 frame CPU p95 | 6.45 ms | 3.53 ms (41.3%) | 0.547× | |
+| S4 `generate` mean | 74.47 ms | 68.46 ms | 0.92× | |
+
+Per run, frame CPU mean, in ms:
+
+```
+S2   3.57  3.01  2.93  3.06  2.91
+S3   5.47  5.24  6.58  5.09  5.01
+S4   2.76  2.45  2.69  2.48  2.53
+```
+
+Every run loaded the same chunks: S2 1,220 resident and 412 meshed, S3 1,376
+and 546, S4 420 resident with 151–156 meshed. S4 walked 208.7–208.9 voxels.
+
+**S3's rise does not reproduce.** S3 read 5.53 ms after R4, 5.59 after R6 and
+5.46 at `ac6043b`; here it reads 5.24, 1.5% over the baseline. F20 does not
+explain it, since S3's `fluid` sub-span reads zero, and neither do the stages:
+`sim` matches the reading after R6 (1.62 against 1.63 ms) and `mesh` is a
+little higher (1.12 against 0.98). **The machine may have read fast**, though:
+`generate`, worker-side work whose code has not changed, is 6–8% under the
+baseline in both S3 and S4, so these ratios may flatter the build by a few
+percent. S3 is within noise of the baseline here; that is not shown to hold, and
+S3's mean is carried forward to watch.
+
+S2's run 1 and S3's run 3 are the high ones. S3's run 3 is high on `generate`
+and fill too, so it is the machine. S2's run 1 was the set's first, as S2's high
+run was at the baseline. The medians absorb both. S4's `fluid` sub-span reads
+0.05 ms: the poured water spreading and settling early in the walk.
+
+**S3's sub-spans**, recorded for the first time: `mesh`'s 1.12 ms is mostly
+`builds` (0.85 ms) and `upload` (0.23 ms); `sim`'s 1.62 ms is mostly `climate`
+(1.42 ms).
 
 ### Carried forward
 
@@ -933,11 +1027,14 @@ hazard 6.
   same place each run (the integrated runs read 208.9 three times), so
   readings compare; `walked` is the check.
 - **The revised comparison method** above, to agree before R5 closes.
-- **S3's mean is 7.2% over the baseline after R4's render world**, and 8.3%
-  after R6's residency, from main-thread time while chunks stream (interim
-  readings above). S2, which is gated on its mean, has not been measured since
-  the baseline; S4 is read after F20 above. To attribute the increase, take one S3 reading on `master` before R4
-  (`ac6043b`), which separates R4 from the items before it (T12, #124).
+- **S3's mean**, 7.2% over the baseline after R4 and 8.3% after R6, reads 1.5%
+  over after F20, while `generate` reads 6% under (T12's readings above). The
+  rise is neither confirmed nor attributed. Most of it came before R4 by the
+  `ac6043b` reading, and the baseline's stage split was not kept, so a stage
+  attribution would mean rebuilding `d025a6a`. Watch S3's mean in R5's readings.
+- **`climate` is the largest named span**: 1.15–1.42 ms of `sim` in S2, S3 and
+  S4, most of the main thread's simulation time at rest. Not a regression, and
+  not examined.
 
 ---
 
@@ -975,6 +1072,11 @@ caught.
    `generate` on the workers, and CPU time per generation job (process CPU ×
    seconds ÷ jobs completed). Wait a few minutes after a build or a boot, run
    one scenario once and discard it, then take the set.
+7. **Battery power.** During T12, a laptop set taken on battery read every
+   untouched figure 1.5–2.4× high (`input`, `extract`, `climate`, `generate`),
+   and its frame CPU mean of 5.20 ms looked worse than the build it was meant to
+   improve on. The conditions above require AC; check before every set, since
+   the tell is the same as hazard 6's.
 
 ---
 
