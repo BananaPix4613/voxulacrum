@@ -1,5 +1,6 @@
-//! Fluid flow simulation (design doc §7): mass-conserving cellular automata over
-//! a chunk's active fluid cells. Fixed-point `u16` mass (deterministic across
+//! Fluid flow simulation (design doc §7): cellular automata over a chunk's
+//! active fluid cells that conserve mass approximately - never creating it, but
+//! dropping water too thin to matter. Fixed-point `u16` mass (deterministic across
 //! machines/thread orderings). Intra-chunk in this substep - out-of-chunk
 //! neighbors are treated as solid; cross-chunk flow arrives in a later substep.
 //!
@@ -25,6 +26,11 @@ const MAX_MASS: u16 = FULL_MASS;
 /// `Submerged` chunk, where an absent cell reads back as full, they are stored as
 /// explicit empty cells instead.
 const MIN_MASS: u16 = 64;
+/// A cell holding less that this does not spill sideways, though it can still
+/// fall. Water spreads until it is this thin and then stops, so a puddle on
+/// open ground has a finite edge and settles. Without it, an edge cell spills
+/// onto empty ground on every step and the puddle never settles.
+const MIN_SPREAD_MASS: u16 = FULL_MASS / 16;
 
 /// Read-only fluid mass + capacity at any local position, including positions in
 /// neighbor chunks (outside `0..CHUNK_SIZE`). Edge cells sample across the
@@ -240,14 +246,16 @@ pub fn plan_chunk(fluids: &FluidLayer, sample: &impl FluidSample) -> ChunkPlan {
                 flows.push((0, None, Some(pos), a));
             }
         }
-        // Horizontal.
+        // Horizontal. Only a cell at least `MIN_SPREAD_MASS` deep spills
+        // sideways. Across a seam both sides judge the spilling cell by its
+        // mass in the same snapshot, so both compute the same transfer.
         for (dx, dz) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
             if sample.capacity(x + dx, y, z + dz) == 0 {
                 continue;
             }
             let nm = held(x + dx, y, z + dz);
             if in_chunk(x + dx, y, z + dz) {
-                if m > nm {
+                if m > nm && m >= MIN_SPREAD_MASS {
                     let flow = (m - nm) / 4;
                     if flow > 0 {
                         flows.push((2, Some(pos), Some(lp(x + dx, y, z + dz)), flow));
@@ -255,12 +263,12 @@ pub fn plan_chunk(fluids: &FluidLayer, sample: &impl FluidSample) -> ChunkPlan {
                 }
             } else if sample.active(x + dx, y, z + dz) {
                 let n_faces = seam_faces(wrap(x + dx), wrap(y), wrap(z + dz));
-                if m > nm {
+                if m > nm && m >= MIN_SPREAD_MASS {
                     let a = seam_transfer((m - nm) / 4, m, faces_here, room(x + dx, y, z + dz), n_faces);
                     if a > 0 {
                         flows.push((0, Some(pos), None, a));
                     }
-                } else if nm > m {
+                } else if nm > m && nm >= MIN_SPREAD_MASS {
                     let a = seam_transfer((nm - m) / 4, nm, n_faces, room(x, y, z), faces_here);
                     if a > 0 {
                         flows.push((0, None, Some(pos), a));
@@ -517,6 +525,44 @@ mod tests {
         }
         assert!(f.active.is_empty(), "pool should go quiet, active={:?}", f.active);
         assert_eq!(total_mass(&f), MAX_MASS as u32); // still conserved
+    }
+
+    #[test]
+    fn a_puddle_on_open_ground_settles_and_keeps_its_water() {
+        // A full cell on a flat floor with no walls nearby. It should spread a
+        // little, stop at a finite edge and settle, keeping most of its water.
+        // An edge that spills onto empty ground on every step never settles,
+        // and dropping each spill too small to keep drains the puddle away.
+        let mut s = ChunkStorage::new_air();
+        let d = CHUNK_SIZE as u8;
+        for z in 0..d {
+            for x in 0..d {
+                set_solid(&mut s, x, 0, z);
+            }
+        }
+        let center = LocalPos::new_unchecked(16, 1, 16);
+        let mut f = FluidLayer::default();
+        f.cells.insert(center, water(MAX_MASS));
+        f.activate(center);
+
+        // 600 ticks is a minute of fluid steps at 10 Hz.
+        let start = total_mass(&f);
+        let mut ticks = 0;
+        while !f.active.is_empty() && ticks < 600 {
+            simulate_chunk(&mut f, &s);
+            ticks += 1;
+            assert!(total_mass(&f) <= start, "mass was created at tick {ticks}");
+        }
+        let kept = total_mass(&f);
+        assert!(
+            kept >= start / 10 * 9,
+            "the puddle drained away: kept {kept} of {start} after {ticks} ticks",
+        );
+        assert!(
+            f.active.is_empty(),
+            "still active after {ticks} ticks, {} cells",
+            f.active.len(),
+        );
     }
 
     #[test]

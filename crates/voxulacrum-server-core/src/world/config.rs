@@ -55,8 +55,8 @@ impl Default for StreamingConfig {
 /// Active-cell thresholds the fluid tick checks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FluidLimits {
-    /// Above this many active cells the fluid tick logs a warning: a likely
-    /// mass-conservation runaway.
+    /// Above this many active cells the fluid tick logs a warning: likely
+    /// runaway flow, such as water being created.
     pub warn_active_cells: usize,
     /// Above this many active cells fluids step at half their rate, so a large
     /// flow slows down instead of stalling the frame rate. The fluid tick

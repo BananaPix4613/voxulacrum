@@ -867,6 +867,59 @@ does not touch (`extract`) and work on the worker threads (`generate`), so they
 point at the machine; the medians absorb them. Two earlier sets were discarded
 under hazard 6 below.
 
+### S4 after F20's spread depth
+
+T12 (#124) traced S4's rise since the baseline to the water S4 pours before its
+walk: it never settled. On open ground a puddle's edge spilled onto empty
+ground on every fluid step and the spills too small to keep were deleted, so
+the puddle stayed active until it had leaked away, and since R6 the chunks
+holding active water stay resident. F20 (#131) stops a cell holding less than
+1/16 of a full cell from spilling sideways, so a puddle stops at a finite edge
+and settles.
+
+Three runs each, discrete GPU, on mains power, each started from the built
+binary. **Before**: `aa6b64c` on `perf/attribute-frame-cpu`, which is `master`
+with T12's sub-span timers. **Without the pour**: the same build, running S4
+with its `Press(PourWater)` step removed. **After**: `aff3778` on
+`fix/water-spread-depth`, which is `master` with F20.
+
+| | Baseline | Before | Without the pour | After F20 | After, ratio to baseline |
+|---|---|---|---|---|---|
+| Frame CPU mean | 2.70 ms | 3.85 ms (1.9%) | 2.42 ms (2.7%) | **2.47 ms** (1.3%) | **0.914×**, gate ≤ 1.05× passes |
+| Frame CPU p95 | 6.45 ms | 11.63 ms (4.9%) | 3.15 ms (6.4%) | **3.51 ms** (4.2%) | 0.544× |
+| Frame CPU max | 46.09 ms | 51.92 ms | 41.02 ms | 37.56 ms | 0.815× |
+| `sim` stage | | 1.70 ms | 1.28 ms | 1.30 ms | |
+| `mesh` stage | | 1.09 ms | 0.15 ms | 0.21 ms | |
+| `extract` stage | | 0.155 ms | 0.138 ms | 0.130 ms | |
+| `generate` mean | 74.47 ms | 69.24 ms | 67.77 ms | 69.41 ms | |
+| `resident_chunks` | | 430 | 420 | **420** | |
+| `chunks_meshed` | | 161–166 | 151–153 | 156–157 | |
+
+Per run, frame CPU mean, in ms:
+
+```
+Before            3.92  3.84  3.85
+Without the pour  2.42  2.42  2.49
+After F20         2.44  2.47  2.47
+```
+
+**The pour cost about 1.43 ms a frame, and F20 removes nearly all of it.**
+Before, the `fluid` sub-span (the water surfaces `chunk_change_system`
+rebuilds from the change feed, each changed chunk with its four neighbors) read
+0.93 ms, and `sim` less `climate` read 0.52 ms against 0.06 ms without the pour:
+the fluid step, which has no sub-span of its own. After F20, S4 sits 0.05 ms
+above the run without the pour, nearly all of it in `mesh`, and its resident
+chunks are back to 420: the water settles, and its chunks leave as the walk
+moves on. Every run walked 208.7–208.9 voxels.
+
+**R4's share of the rise is not attributed separately**, and with S4 under its
+gate it does not need to be. In T12's bisection, `mesh` had risen 0.24 ms by
+R4 (`35bef22`), with the pour; this reading cannot say whether that was water too.
+
+The battery-powered set without the pour (frame CPU mean 5.20 ms; `input`,
+`extract`, `climate` and `generate` all 1.5–2.4× higher) was discarded under
+hazard 6.
+
 ### Carried forward
 
 - **At-rest frames over 100 ms at r=14.** S2's maximum is 100–113 ms in every
@@ -882,10 +935,8 @@ under hazard 6 below.
 - **The revised comparison method** above, to agree before R5 closes.
 - **S3's mean is 7.2% over the baseline after R4's render world**, and 8.3%
   after R6's residency, from main-thread time while chunks stream (interim
-  readings above). S2 and S4,
-  which are gated on their means, have not been measured since the baseline.
-  S4's edits remesh chunks through the same per-chunk path, so it is the one to
-  watch. To attribute the increase, take one S3 reading on `master` before R4
+  readings above). S2, which is gated on its mean, has not been measured since
+  the baseline; S4 is read after F20 above. To attribute the increase, take one S3 reading on `master` before R4
   (`ac6043b`), which separates R4 from the items before it (T12, #124).
 
 ---
