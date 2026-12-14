@@ -640,7 +640,7 @@ pub enum AnchorDestructionPolicy {
 
 ## 7. Water System
 
-Water is a **separate data layer** with mass-conserving cellular automata simulation. Storage is sparse with a fast path for ocean chunks.
+Water is a **separate data layer** with a cellular automata simulation that conserves mass approximately. Storage is sparse with a fast path for ocean chunks.
 
 ### Storage
 
@@ -673,7 +673,8 @@ pub struct FluidCell {
 ### Simulation
 
 - Per-tick: each active cell computes flow to neighbors using w-shadow stable-state algorithm.
-- Mass-conserving (with small loss below threshold to prevent infinite spread).
+- Mass is conserved approximately, not exactly. The simulation never creates mass, and both sides of a chunk seam compute the same transfer, but it drops water too thin to matter wherever tracking it would cost more than it shows: a cell left with `MIN_MASS` or less is removed. (F20, #131)
+- Water spreads only while it is deep enough: a cell holding less than `MIN_SPREAD_MASS` (1/16 of a full cell) does not spill sideways, though it can still fall. A puddle on open ground therefore stops at a finite edge and settles, instead of spilling and losing water at its edge until none is left.
 - Two-phase update per tick: read-and-compute-deltas, then apply-deltas. Cross-chunk flow stays consistent.
 - Cells settle when stable; removed from active set.
 
