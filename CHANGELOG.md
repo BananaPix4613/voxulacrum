@@ -200,6 +200,19 @@ crate of its own that CI builds with no windowing or GPU dependency.
   specified.`, and names any other path once: a missing world as the manifest
   writes it, a missing dependency by its directory. Manifest parse errors,
   which named only the package directory, now name `package.ron`.
+- **Water on open ground settles** (F20, #131) — a puddle's edge spilled onto
+  empty ground on every fluid step, and spills too small to keep were deleted,
+  so poured water never settled: it stayed active until it had leaked away.
+  Water now stops spreading sideways once a cell holds less than 1/16 of a full
+  cell, though it can still fall, so a puddle stops at a finite edge, settles
+  and keeps its water. Since R6 a chunk with active water stays resident, so the
+  leak had held S4's poured water in the simulation and the water rebuild for
+  the whole walk: S4's frame CPU mean falls from 3.85 to 2.47 ms and its p95
+  from 11.63 to 3.51 ms, under the M3 baseline's 2.70 and 6.45 ms
+  (`perf-baseline.md`). Fluid mass is now conserved approximately by design: the
+  simulation never creates water and both sides of a chunk seam agree, but it
+  drops water too thin to matter (`engine-design.md` §7). Saves need nothing,
+  and the generation hash is unchanged.
 
 ---
 
