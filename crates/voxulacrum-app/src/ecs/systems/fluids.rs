@@ -31,7 +31,7 @@ pub fn fluid_tick_system(
     let active_total: usize =
         world.0.chunks.values().map(|c| c.data.fluids.active.len()).sum();
     if active_total > limits.warn_active_cells {
-        log::warn!("fluid: {active_total} active cells - possible mass-conservation runaway");
+        log::warn!("fluid: {active_total} active cells - possible runaway flow");
     }
     // Throttle: a very large disturbance steps on every other fluid tick, so a
     // big flow slows down instead of stalling the frame. Decided from the
